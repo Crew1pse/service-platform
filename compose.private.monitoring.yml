@@ -1,0 +1,57 @@
+# Optional overlay for compose.private.yml only. No public monitoring ports.
+x-monitoring-service: &monitoring-service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  security_opt: ["no-new-privileges:true"]
+  networks: [telemetry]
+services:
+  api:
+    networks: [telemetry]
+  prometheus:
+    <<: *monitoring-service
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d", "--storage.tsdb.retention.size=512MB"]
+    ports: ["127.0.0.1:${PRIVATE_PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./infrastructure/monitoring/private-prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheusdata:/prometheus
+  alertmanager:
+    <<: *monitoring-service
+    image: prom/alertmanager:v0.28.1
+    command: ["--config.file=/run/secrets/alertmanager_config", "--storage.path=/alertmanager", "--data.retention=120h", "--cluster.listen-address="]
+    ports: ["127.0.0.1:${PRIVATE_ALERTMANAGER_PORT:-9093}:9093"]
+    secrets: [alertmanager_config, smtp_password]
+    volumes: [alertmanagerdata:/alertmanager]
+  grafana:
+    <<: *monitoring-service
+    image: grafana/grafana:12.3.1
+    ports: ["127.0.0.1:${PRIVATE_GRAFANA_PORT:-3000}:3000"]
+    secrets: [grafana_password]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+networks:
+  telemetry: {}
+volumes:
+  prometheusdata:
+  alertmanagerdata:
+  grafanadata:
+secrets:
+  alertmanager_config:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/alertmanager.yml
+  grafana_password:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/grafana_password

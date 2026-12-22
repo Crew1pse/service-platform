@@ -1,0 +1,99 @@
+groups:
+  - name: platform
+    rules:
+      - alert: PlatformAPIMissing
+        expr: absent(up{job="platform-api"}) or max(up{job="platform-api"}) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: No healthy Platform API metrics targets
+      - alert: PlatformReplicaUnavailable
+        expr: up{job="platform-api"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: An API target cannot be scraped
+      - alert: PlatformDatabaseUnavailable
+        expr: max(platform_db_ready{job="platform-api"} and on(instance, job) (platform_dependency_sample_timestamp_seconds > 0 and time() - platform_dependency_sample_timestamp_seconds <= 60)) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: All scraped API instances report PostgreSQL unavailable
+      - alert: PlatformBrokerUnavailable
+        expr: max(platform_redis_ready{job="platform-api"} and on(instance, job) (platform_dependency_sample_timestamp_seconds > 0 and time() - platform_dependency_sample_timestamp_seconds <= 60)) == 0 or max(platform_celery_workers{job="platform-api"} and on(instance, job) (platform_dependency_sample_timestamp_seconds > 0 and time() - platform_dependency_sample_timestamp_seconds <= 60)) == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Redis or responding Celery workers unavailable
+      - alert: PlatformHighHTTPErrorRate
+        expr: (sum(rate(platform_http_server_errors_total[5m])) / clamp_min(sum(rate(platform_http_requests_total[5m])), 0.001) > 0.05) and (sum(rate(platform_http_requests_total[5m])) > 1)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 5 percent of completed responses are 5xx
+      - alert: PlatformHighLatency
+        expr: (histogram_quantile(0.95, sum by (le) (rate(platform_http_duration_seconds_bucket[5m]))) > 1) and (sum(rate(platform_http_duration_seconds_count[5m])) > 1)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Estimated HTTP p95 exceeds one second
+      - alert: PlatformPoolSaturated
+        expr: platform_db_pool_acquired / platform_db_pool_max > 0.9
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Over 90 percent of an API connection pool in use
+      - alert: PlatformOptimizerUnavailable
+        expr: max(platform_optimizer_ready{job="platform-api"} and on(instance, job) (platform_dependency_sample_timestamp_seconds > 0 and time() - platform_dependency_sample_timestamp_seconds <= 60)) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: All sampled API replicas report optimizer unavailable
+      - alert: PlatformDependencyProbeStale
+        expr: (platform_dependency_sample_timestamp_seconds{job="platform-api"} == 0) or (time() - platform_dependency_sample_timestamp_seconds{job="platform-api"} > 60) or ((up{job="platform-api"} == 1) unless on(instance, job) platform_dependency_sample_timestamp_seconds)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Dependency health sample missing or stale; inspect API probe logs
+      - alert: PlatformDispatchFailures
+        expr: sum(increase(platform_dispatch_errors_total{job="platform-api"}[5m])) >= 3
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Repeated dispatch errors; inspect API and optimizer logs
+      - alert: PlatformAdmissionPressure
+        expr: sum(rate(platform_http_overload_rejected_total{job="platform-api"}[5m])) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: API rejects more than one request per second due to admission pressure
+      - alert: PlatformAlertmanagerUnavailable
+        expr: up{job="alertmanager"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Alertmanager scrape failed; check notification delivery separately
+      - alert: PlatformNotificationFailures
+        expr: sum(increase(alertmanager_notifications_failed_total{job="alertmanager"}[10m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Alert delivery failed; inspect Alertmanager logs and SMTP settings locally
+      - alert: PlatformAccountFormPressure
+        expr: sum(rate(platform_auth_work_rejected_total{job="platform-api"}[5m])) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Account form admission is saturated; check login and mail traffic
+      - alert: PlatformEventHandshakePressure
+        expr: sum(rate(platform_event_handshake_rejected_total{job="platform-api"}[5m])) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Event opening admission is saturated; check stream reconnect traffic
+      - alert: PlatformSolvePublisherUnavailable
+        expr: max(platform_solve_publisher_ready{job="platform-api"} and on(instance, job) (platform_dependency_sample_timestamp_seconds > 0 and time() - platform_dependency_sample_timestamp_seconds <= 60)) == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Background solve publisher unavailable; check optimizer and Redis

@@ -1,0 +1,193 @@
+# Standalone single-host closed staging deployment (Linux containers only).
+# Do not merge this file with docker-compose.yml.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+x-service: &service
+  restart: unless-stopped
+  logging: *logging
+services:
+  db:
+    <<: *service
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+      APP_DB_PASSWORD_FILE: /run/secrets/db_app_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets: [db_admin_password, db_app_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/db/init-private.sh:/docker-entrypoint-initdb.d/20-platform-private.sh:ro
+      - ./infrastructure/db/init.sql:/opt/platform/init.sql:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U platform_admin -d platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 60s
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes: [redisdata:/data]
+    networks: [tasks]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  optimizer:
+    <<: *service
+    build: ./optimization-python
+    environment:
+      REDIS_URL: redis://redis:6379/1
+      CELERY_RESULT_URL: redis://redis:6379/2
+      OSRM_URL: ""
+      MATCH_MODEL_PATH: ${PRIVATE_MATCH_MODEL_PATH:-}
+      OPTIMIZER_CONCURRENCY: ${OPTIMIZER_CONCURRENCY:-4}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./infrastructure/models:/models:ro
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [tasks]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  worker:
+    <<: *service
+    build: ./optimization-python
+    command: celery -A main.celery worker --loglevel=info --concurrency=2 --prefetch-multiplier=1
+    environment:
+      REDIS_URL: redis://redis:6379/1
+      CELERY_RESULT_URL: redis://redis:6379/2
+      PYTHONDONTWRITEBYTECODE: "1"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [tasks]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import socket; from main import celery; assert celery.control.ping(destination=['celery@'+socket.gethostname()], timeout=2)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 30s
+      retries: 3
+    stop_grace_period: 90s
+  api:
+    <<: *service
+    build: ./backend-go
+    environment:
+      PLATFORM_MODE: private
+      SECURE_COOKIE: "true"
+      PUBLIC_BASE_URL: ${PRIVATE_PUBLIC_ORIGIN:?Set PRIVATE_PUBLIC_ORIGIN in .env.private}
+      DATABASE_URL: postgres://platform_app@db:5432/platform?sslmode=disable
+      DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+      DB_POOL_MAX_CONNS: ${DB_POOL_MAX_CONNS:-16}
+      SMTP_ADDR: ${PRIVATE_SMTP_ADDR:?Set PRIVATE_SMTP_ADDR}
+      SMTP_FROM: ${PRIVATE_SMTP_FROM:?Set PRIVATE_SMTP_FROM}
+      SMTP_USERNAME: ${PRIVATE_SMTP_USERNAME:?Set PRIVATE_SMTP_USERNAME}
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      SMTP_STARTTLS: "true"
+      TRUSTED_PROXIES: ${PRIVATE_EDGE_GATEWAY_IP:-172.30.241.2}
+      GIN_MODE: release
+      METRICS_ADDR: ":9091"
+      OPTIMIZER_URL: http://optimizer:8000
+      REDIS_ADDR: redis:6379
+      API_CONCURRENCY: ${API_CONCURRENCY:-128}
+      API_PUBLIC_LIMIT: ${API_PUBLIC_LIMIT:-1200}
+      API_READ_LIMIT: ${API_READ_LIMIT:-900}
+      API_WRITE_LIMIT: ${API_WRITE_LIMIT:-180}
+      API_ADMIN_WRITE_LIMIT: ${API_ADMIN_WRITE_LIMIT:-900}
+      MATCH_RADIUS_KM: ${MATCH_RADIUS_KM:-50}
+      OFFER_TIMEOUT_SECONDS: ${OFFER_TIMEOUT_SECONDS:-120}
+      AUTO_MATCH_INTERVAL_SECONDS: ${AUTO_MATCH_INTERVAL_SECONDS:-10}
+    secrets: [db_app_password, smtp_password]
+    networks: [database, tasks, edge]
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+      optimizer:
+        condition: service_healthy
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    stop_grace_period: 30s
+  frontend:
+    <<: *service
+    build: ./frontend
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  gateway:
+    <<: *service
+    image: nginx:1.28-alpine
+    environment:
+      PLATFORM_HOST: ${PRIVATE_HOST:?Set PRIVATE_HOST}
+      NGINX_ENVSUBST_FILTER: "^(PLATFORM_HOST)$"
+    ports:
+      - "${PRIVATE_BIND_IP:-127.0.0.1}:${PRIVATE_HTTPS_PORT:-443}:443"
+    networks:
+      edge:
+        ipv4_address: ${PRIVATE_EDGE_GATEWAY_IP:-172.30.241.2}
+    secrets: [tls_certificate, tls_private_key]
+    volumes:
+      - ./infrastructure/nginx/private.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./infrastructure/nginx/private-security-headers.conf:/etc/nginx/platform/security-headers.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/api-health && wget -q -O /dev/null http://127.0.0.1:8081/frontend-health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+networks:
+  database:
+    internal: true
+  tasks:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: ${PRIVATE_EDGE_SUBNET:-172.30.241.0/28}
+          ip_range: ${PRIVATE_EDGE_IP_RANGE:-172.30.241.8/29}
+volumes:
+  pgdata:
+  redisdata:
+secrets:
+  db_admin_password:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/db_admin_password
+  db_app_password:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/db_app_password
+  smtp_password:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/smtp_password
+  tls_certificate:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/tls_certificate.pem
+  tls_private_key:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/tls_private_key.pem

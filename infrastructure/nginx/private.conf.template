@@ -1,0 +1,88 @@
+# HTTPS only; certificate and key are mounted as file secrets.
+ssl_protocols TLSv1.2 TLSv1.3;
+limit_req_zone $binary_remote_addr zone=platform_private_rate:10m rate=100r/s;
+limit_conn_zone $binary_remote_addr zone=platform_private_connections:10m;
+log_format platform_private_safe '$request_method $status $request_time $upstream_status';
+
+# Reject unexpected SNI and hosts. No fallback to a demo or other virtual host.
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    access_log off;
+    server_tokens off;
+    ssl_reject_handshake on;
+    return 421;
+}
+server {
+    listen 443 ssl;
+    server_name ${PLATFORM_HOST};
+    ssl_certificate /run/secrets/tls_certificate;
+    ssl_certificate_key /run/secrets/tls_private_key;
+    ssl_session_cache shared:private_tls:10m;
+    ssl_session_timeout 1h;
+    ssl_session_tickets off;
+
+    server_tokens off;
+    access_log /var/log/nginx/access.log platform_private_safe;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_backend http://api:8080;
+    set $frontend_backend http://frontend:80;
+    client_max_body_size 6m;
+    client_header_timeout 10s;
+    client_body_timeout 15s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 35s;
+    proxy_send_timeout 30s;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header X-Frame-Options;
+    include /etc/nginx/platform/security-headers.conf;
+
+    error_page 429 = @rate_limited;
+    location @rate_limited {
+        default_type application/json;
+        add_header Retry-After 1 always;
+        add_header Cache-Control "private, no-store" always;
+        include /etc/nginx/platform/security-headers.conf;
+        return 429 '{"error":"Too many requests. Try again shortly."}';
+    }
+    location = /api/v1/events {
+        limit_req zone=platform_private_rate burst=200 nodelay;
+        limit_conn platform_private_connections 20;
+        proxy_pass $api_backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 75s;
+    }
+    location /api/ {
+        limit_req zone=platform_private_rate burst=200 nodelay;
+        limit_conn platform_private_connections 100;
+        proxy_pass $api_backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+    location / {
+        proxy_pass $frontend_backend;
+    }
+}
+
+# Health checks are local to the gateway container, never published.
+server {
+    listen 127.0.0.1:8081;
+    server_name localhost;
+    access_log off;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_backend http://api:8080;
+    set $frontend_backend http://frontend:80;
+    location = /api-health { proxy_pass $api_backend/api/v1/health; }
+    location = /frontend-health { proxy_pass $frontend_backend/; }
+    location / { return 404; }
+}

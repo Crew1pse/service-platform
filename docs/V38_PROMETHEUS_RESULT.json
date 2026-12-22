@@ -1,0 +1,7 @@
+{
+  "up{job=\"platform-api\"}": 1.0,
+  "platform_http_duration_seconds_count": 7.0,
+  "platform_db_ready": 1.0,
+  "platform_celery_workers": 1.0,
+  "platform_db_pool_max": 8.0
+}

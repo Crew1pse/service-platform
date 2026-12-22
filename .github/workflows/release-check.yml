@@ -1,0 +1,179 @@
+name: Release checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test Vue components
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npm run test:components
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Mocked browser and responsive regression
+        run: |
+          (cd frontend && npm run preview -- --host 127.0.0.1 --port 4173) &
+          preview=$!
+          trap 'kill "$preview" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/ >/dev/null
+          python scripts/check_frontend_mock.py
+          python scripts/check_responsive_ui.py
+          python scripts/check_crew_recovery_browser.py
+          python scripts/check_order_freshness_browser.py
+          python scripts/check_payout_recovery_browser.py
+          python scripts/check_live_reconnect_browser.py
+
+  private-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate and start isolated private deployment
+        run: bash scripts/check_private_compose.sh --confirm-disposable
+
+  database-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U platform -d platform_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://platform:test-only@localhost:5432/platform_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: PostgreSQL-backed tests
+        working-directory: backend-go
+        run: go test ./... -count=1 -v
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, accounts, browser, browser-recovery, matching, organizations]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release tooling
+        run: python -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Install browser test dependency
+        if: matrix.group == 'browser' || matrix.group == 'browser-recovery'
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Core and backup
+        if: matrix.group == 'core'
+        run: python scripts/compose_release.py dependencies core-api --backup-roundtrip
+      - name: Account registration and email
+        if: matrix.group == 'accounts'
+        run: python scripts/compose_release.py accounts security chat-api media
+      - name: Browser integration
+        if: matrix.group == 'browser'
+        run: python scripts/compose_release.py pages lifecycle interaction crew-browser media-browser
+      - name: Recovery, organization and provider browser scenarios
+        if: matrix.group == 'browser-recovery'
+        run: python scripts/compose_release.py recovery-browser session-binding organizations-browser providers-browser
+      - name: Matching and schedules
+        if: matrix.group == 'matching'
+        run: python scripts/compose_release.py providers mixed-schedule crew schedule-health routes gaps
+      - name: Organizations and finance
+        if: matrix.group == 'organizations'
+        run: python scripts/compose_release.py organizations order-freshness crew-creation crew-finance forecast
+
+  soak:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Mixed load and API restart
+        run: python scripts/compose_release.py soak
+
+  replicas:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Shared quotas and replica failover
+        run: python scripts/compose_release.py replica-limits replicas
+
+  marketplace:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Marketplace concurrency and dependency recovery
+        run: python scripts/compose_release.py market-load dependency-recovery
+
+  workers:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Durable queued solve and sustained load
+        run: python scripts/compose_release.py worker-jobs soak-long monitoring

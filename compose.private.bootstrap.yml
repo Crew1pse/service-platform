@@ -1,0 +1,11 @@
+# Merge ONLY with compose.private.yml on the first private API startup.
+services:
+  api:
+    environment:
+      BOOTSTRAP_ADMIN_EMAIL: ${PRIVATE_ADMIN_EMAIL:?Set PRIVATE_ADMIN_EMAIL for initial bootstrap}
+      BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/bootstrap_admin_password
+    secrets:
+      - bootstrap_admin_password
+secrets:
+  bootstrap_admin_password:
+    file: ${PRIVATE_SECRETS_DIR:-./private-secrets}/bootstrap_admin_password

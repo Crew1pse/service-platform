@@ -1,0 +1,18 @@
+.env
+node_modules/
+dist/
+__pycache__/
+.venv/
+*.osrm*
+*.osm.pbf
+
+backups/
+*.dump
+*.dump.json
+*.partial
+
+# Private deployment configuration and file-mounted credentials
+.env.private
+.env.private.*
+!.env.private.example
+private-secrets/

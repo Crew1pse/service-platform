@@ -1,0 +1,63 @@
+{
+  "passed": true,
+  "duration_seconds": 90.0,
+  "requests": 1530,
+  "read_rate_target": 15,
+  "p95_limit_ms": 750,
+  "rates_and_latency": {
+    "cancel": {
+      "requests": 45,
+      "errors": 0,
+      "p50_ms": 3.64,
+      "p95_ms": 6.92,
+      "p99_ms": 7.5
+    },
+    "create": {
+      "requests": 45,
+      "errors": 0,
+      "p50_ms": 7.72,
+      "p95_ms": 24.74,
+      "p99_ms": 40.31
+    },
+    "health": {
+      "requests": 450,
+      "errors": 0,
+      "p50_ms": 12.24,
+      "p95_ms": 24.75,
+      "p99_ms": 59.73
+    },
+    "offer": {
+      "requests": 45,
+      "errors": 0,
+      "p50_ms": 10.48,
+      "p95_ms": 42.26,
+      "p99_ms": 98.28
+    },
+    "replay": {
+      "requests": 45,
+      "errors": 0,
+      "p50_ms": 3.46,
+      "p95_ms": 6.6,
+      "p99_ms": 7.47
+    },
+    "schedule": {
+      "requests": 450,
+      "errors": 0,
+      "p50_ms": 12.45,
+      "p95_ms": 27.63,
+      "p99_ms": 54.2
+    },
+    "workload": {
+      "requests": 450,
+      "errors": 0,
+      "p50_ms": 9.92,
+      "p95_ms": 21.72,
+      "p99_ms": 42.67
+    }
+  },
+  "fixture_restored": true,
+  "write_cycles": 45,
+  "writes_ok": true,
+  "complete": true,
+  "enough_reads": true
+}

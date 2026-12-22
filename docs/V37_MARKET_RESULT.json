@@ -1,0 +1,67 @@
+{
+  "fixture": {
+    "workers": 1200,
+    "company": 40,
+    "independent_team": 40,
+    "clients": 12,
+    "historical_orders": 6000
+  },
+  "created": 12,
+  "offered": 12,
+  "per_category": {
+    "solo": 4,
+    "team": 4,
+    "company": 4
+  },
+  "create_seconds": 0.085,
+  "all_offers_observed_seconds": 1.36,
+  "requests_measured": 216,
+  "latencies": {
+    "cancel": {
+      "requests": 12,
+      "errors": 0,
+      "p50_ms": 13.67,
+      "p95_ms": 16.19,
+      "p99_ms": 16.19
+    },
+    "create": {
+      "requests": 12,
+      "errors": 0,
+      "p50_ms": 54.38,
+      "p95_ms": 72.93,
+      "p99_ms": 72.93
+    },
+    "customer_orders": {
+      "requests": 60,
+      "errors": 0,
+      "p50_ms": 9.2,
+      "p95_ms": 19.35,
+      "p99_ms": 22.31
+    },
+    "organizations_page": {
+      "requests": 60,
+      "errors": 0,
+      "p50_ms": 10.72,
+      "p95_ms": 18.54,
+      "p99_ms": 22.51
+    },
+    "replay": {
+      "requests": 12,
+      "errors": 0,
+      "p50_ms": 15.13,
+      "p95_ms": 27.66,
+      "p99_ms": 27.66
+    },
+    "workers_page": {
+      "requests": 60,
+      "errors": 0,
+      "p50_ms": 12.78,
+      "p95_ms": 24.5,
+      "p99_ms": 34.74
+    }
+  },
+  "duplicate_orders": 0,
+  "overlapping_workers": 0,
+  "p95_budget_ms": 1500,
+  "passed": true
+}
